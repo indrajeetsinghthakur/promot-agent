@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Promot Agent</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23125b50'/%3E%3Cpath d='M9 17l5 5 9-12' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style nonce="%NONCE%">
+:root{--bg:#f3f5f4;--card:#fff;--ink:#17211f;--soft:#5a6865;--line:#d5dcda;--main:#125b50;--main-ink:#fff;--tint:#e3efec;--ok:#1c6b3a;--ok-bg:#e2f2e7;--bad:#a12a1f;--bad-bg:#fbe8e5;--wait:#7d5200;--wait-bg:#fbf0d9;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#121816;--card:#1b2321;--ink:#e8eeec;--soft:#a0aeaa;--line:#36423f;--main:#74c9b8;--main-ink:#0b1f1b;--tint:#223a35;--ok:#8ed6a6;--ok-bg:#1b3424;--bad:#f4a59c;--bad-bg:#40211d;--wait:#eec57a;--wait-bg:#3a2e17}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:10px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+.brand{display:flex;gap:10px;align-items:center;font-size:18px;font-weight:650;margin-right:auto}
+.brand svg{width:30px;height:30px;flex:none}
+header button{min-height:38px;padding:6px 14px;font-size:14.5px}
+header .set span{color:var(--soft);font-weight:400;margin-right:6px}
+#steps{display:flex;flex-wrap:wrap;gap:6px 0;list-style:none;margin:0 0 20px;padding:0;font-size:14.5px;color:var(--soft)}
+#steps li{display:flex;align-items:center;gap:8px}
+#steps li+li::before{content:"";width:26px;height:2px;margin:0 10px;background:var(--line)}
+#steps i{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;border:2px solid var(--line);font-style:normal;font-weight:600;font-size:13px}
+#steps .done i{background:var(--tint);border-color:var(--main);color:var(--main)}
+#steps .now{color:var(--ink);font-weight:600}
+#steps .now i{background:var(--main);border-color:var(--main);color:var(--main-ink)}
+#steps .done+li::before{background:var(--main)}
+main{max-width:760px;margin:0 auto;padding:24px 24px 60px}
+main.home{max-width:1160px}
+.cols{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px;align-items:start}
+.cols h2{margin-top:0}
+.title{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin:0 0 18px}
+.title h1{margin:0}
+h1{font-size:24px;line-height:1.25;margin:0 0 6px}
+h1:focus{outline:0}
+h2{font-size:18px;margin:28px 0 10px}
+p{margin:0 0 12px}
+.soft{color:var(--soft);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px}
+label,legend{display:block;font-weight:600;margin:0 0 5px;padding:0}
+.field{margin:0 0 18px;border:0;padding:0;min-width:0}
+input[type=text],input[type=date],textarea,select{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--soft);border-radius:8px;padding:10px 12px}
+input[type=date]{max-width:220px}
+textarea{min-height:92px;resize:vertical}
+button{font:inherit;font-weight:600;min-height:42px;padding:8px 18px;border-radius:8px;border:1px solid var(--soft);background:var(--card);color:var(--ink);cursor:pointer}
+button:hover{background:var(--tint)}
+button.main{background:var(--main);border-color:var(--main);color:var(--main-ink)}
+button.main:hover{filter:brightness(1.1)}
+button.link{border:0;background:none;color:var(--main);padding:4px 6px;min-height:32px;text-decoration:underline;text-underline-offset:3px}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.error{color:var(--bad);font-size:14px;margin:5px 0 0}
+.notice{border-radius:10px;padding:13px 16px;margin:0 0 18px;white-space:pre-line;overflow-wrap:anywhere}
+.ok{background:var(--ok-bg);color:var(--ok)}.bad{background:var(--bad-bg);color:var(--bad)}.wait{background:var(--wait-bg);color:var(--wait)}.info{background:var(--tint)}
+.picks{display:flex;flex-wrap:wrap;gap:8px}
+.picks label{margin:0;font-weight:500;cursor:pointer}
+.picks+p{margin-top:7px}
+.picks span{display:block;padding:9px 16px;border:1px solid var(--soft);border-radius:8px}
+.picks input{position:absolute;opacity:0;width:1px;height:1px}
+.picks input:checked+span{background:var(--main);border-color:var(--main);color:var(--main-ink)}
+.picks input:focus-visible+span{outline:3px solid var(--main);outline-offset:2px}
+.options{display:grid;gap:10px;margin:16px 0}
+.options button{text-align:left;font-weight:500;padding:12px 16px;overflow-wrap:anywhere}
+.options button.best{border:2px solid var(--main);background:var(--tint)}
+.options small{display:block;color:var(--soft);font-size:14px}
+dl{display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:8px 18px;margin:16px 0 20px}
+dt{color:var(--soft)}dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}
+.entry{padding:14px 0;border-top:1px solid var(--line)}
+.entry:first-child{border-top:0;padding-top:0}.entry:last-child{padding-bottom:0}.entry h2{margin-top:0}
+.entry b{overflow-wrap:anywhere;display:block}
+.entry p{margin:6px 0 0;overflow-wrap:anywhere}
+.entry .row{margin-top:10px}
+.meta{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin-bottom:4px}
+.line{display:grid;grid-template-columns:96px minmax(0,1fr) auto auto;gap:4px 14px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+.line:first-child{border-top:0;padding-top:0}
+.line>span:nth-child(2){overflow-wrap:anywhere}
+.tag{font-size:13px;font-weight:600;padding:3px 9px;border-radius:6px;white-space:nowrap}
+.none{text-align:center;color:var(--soft);padding:18px 8px}
+.picks.ways{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ways span{height:100%;padding:12px 14px}
+.ways small{display:block;font-size:13.5px;color:var(--soft)}
+.ways input:checked+span{background:var(--tint);color:var(--ink);box-shadow:0 0 0 1px var(--main)}
+button.danger{color:var(--bad);border-color:var(--bad)}
+.todo{margin:14px 0 16px;padding-left:22px}
+.todo li{padding:4px 0}
+details{margin-top:18px;color:var(--soft);font-size:14.5px}
+summary{cursor:pointer;padding:4px 0}
+#log{list-style:none;margin:4px 0 0;padding:0;font-size:14.5px;color:var(--soft)}
+#log li{padding:5px 0;overflow-wrap:anywhere}
+#log b{color:var(--ink)}
+.spin{width:20px;height:20px;border:3px solid var(--line);border-top-color:var(--main);border-radius:50%;animation:s 1s linear infinite;flex:none}
+@keyframes s{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:4s}}
+@media (max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}.cols h2{margin-top:8px}}
+@media (max-width:560px){.picks.ways{grid-template-columns:1fr}.line{grid-template-columns:minmax(0,1fr) auto}.line>span:nth-child(2){grid-column:1/-1;grid-row:1}dl{grid-template-columns:1fr;gap:2px}dd{margin-bottom:10px}header{padding:10px 14px}.brand{width:100%}main{padding:18px 14px 50px}#steps li:not(.now) span{display:none}#steps li+li::before{width:12px;margin:0 6px}}
+</style>
+</head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#125b50"/><path d="M9 17l5 5 9-12" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Promot Agent</div>
+<button id="browser" class="set" type="button" title="Change the browser"></button><button id="llm" class="set" type="button" title="Change the LLM"></button><button id="quit" type="button">Close</button></header>
+<main id="main"><ol id="steps" aria-label="Steps" hidden></ol><div id="notice" role="status"></div><div id="view"></div><details id="more" hidden><summary>What happened so far</summary><ul id="log"></ul></details></main>
+<script nonce="%NONCE%">
+const key = new URLSearchParams(location.search).get('k');
+const $ = id => document.getElementById(id);
+/** Text always goes in as text: names from the portal and answers of an LLM never become HTML. */
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'class') e.className = v; else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
+  }
+  e.append(...kids.filter(x => x !== null && x !== undefined && x !== false));
+  return e;
+}
+let state = {}, shownId = null, home = 'words', editing = null, showAll = false;
+const post = (path, body) => fetch(path, { method: 'POST', headers: { 'x-key': key }, body: JSON.stringify({ id: state.prompt?.id, ...body }) });
+async function answer(value) {
+  document.querySelectorAll('#view button').forEach(b => { b.disabled = true; });
+  try { const r = await post('/answer', { value }); if (!r.ok && r.status !== 409) throw 0; } catch { lost(); }
+}
+const back = () => post('/answer', { back: true }).catch(lost);
+const iso = d => d ? d.split(/[-/]/).reverse().join('-') : '';
+const dmy = d => d ? d.split('-').reverse().join('-') : '';
+const lost = () => { $('view').replaceChildren(el('div', { class: 'card' }, el('h1', {}, 'The program has stopped'), el('p', {}, 'Close this window and open "Promot Agent" again.'))); $('log').replaceChildren(); $('notice').replaceChildren(); for (const id of ['llm', 'browser', 'quit', 'steps', 'more']) $(id).hidden = true; };
+
+/** One field of a form: { key, label, type: text|long|date|choice|list, value, options, hint, error } */
+function field(f) {
+  const id = 'f-' + f.key, note = f.error ? id + '-e' : f.hint ? id + '-h' : null;
+  const common = { id, name: f.key, 'aria-describedby': note, 'aria-invalid': f.error ? 'true' : null };
+  const hint = f.hint ? el('p', { class: 'soft', id: id + '-h' }, f.hint) : null, error = f.error ? el('p', { class: 'error', id: id + '-e' }, f.error) : null;
+  if (f.type === 'choice') return el('fieldset', { class: 'field' }, el('legend', {}, f.label), el('div', { class: 'picks' },
+    ...f.options.map(o => el('label', {}, el('input', { type: 'radio', name: f.key, value: o, checked: o === f.value }), el('span', {}, o)))), hint, error);
+  const input = f.type === 'long' ? el('textarea', { ...common, value: f.value ?? '' })
+    : f.type === 'list' ? el('select', common, el('option', { value: '' }, 'Choose'), ...f.options.map(o => el('option', { value: o, selected: o === f.value }, o)))
+      : el('input', { ...common, type: f.type === 'date' ? 'date' : 'text', value: f.type === 'date' ? iso(f.value) : f.value ?? '', autocomplete: 'off' });
+  return el('div', { class: 'field' }, el('label', { htmlFor: id }, f.label), input, hint, error);
+}
+const values = (form, fields) => Object.fromEntries(fields.map(f => { const v = new FormData(form).get(f.key) ?? ''; return [f.key, f.type === 'date' ? dmy(v) : v.trim()]; }));
+function form(fields, button, send, extra) {
+  return el('form', { noValidate: true, onsubmit: e => { e.preventDefault(); send(values(e.target, fields)); } }, ...fields.map(field),
+    el('div', { class: 'row' }, el('button', { class: 'main', type: 'submit' }, button), ...[extra].flat()));
+}
+
+const TAGS = { Pending: ['To fill', 'wait'], Submitted: ['Filled', 'ok'], 'Check portal': ['Check on portal', 'bad'], 'Confirm date': ['Confirm date', 'wait'], Duplicate: ['Duplicate', 'info'] };
+/** The first click asks, the second deletes. */
+function remove(e, wrong) {
+  let sure = false;
+  return el('button', { type: 'button', class: 'danger', onclick: async ev => {
+    if (!sure) { sure = true; ev.target.textContent = 'Click again to delete for good'; return; }
+    const r = await post('/edit', { no: e.no, remove: true }).catch(lost);
+    if (r?.ok) { editing = null; draw(true); } else if (r) wrong.textContent = await r.text() || 'The entry was not deleted. Try again.';
+  } }, 'Delete entry');
+}
+function entryRow(e) {
+  if (editing === e.no) {
+    const fields = [{ key: 'task', label: 'Task', type: 'text', value: e.task }, { key: 'action', label: 'Action (what you did)', type: 'long', value: e.action },
+      { key: 'remark', label: 'Remark', type: 'text', value: e.remark }, { key: 'status', label: 'Status', type: 'choice', options: ['Pending', 'Submitted'], value: e.status, hint: 'Pending: still to be filled on the portal. Submitted: already filled there.' }];
+    const wrong = el('p', { class: 'error', role: 'alert' });
+    return el('div', { class: 'entry' }, el('div', {}, el('h2', {}, `Entry ${e.no}, ${e.date}`), form(fields, 'Save changes', async v => {
+      const r = await post('/edit', { no: e.no, ...v }).catch(lost);
+      if (r?.ok) { editing = null; draw(true); } else if (r) wrong.textContent = await r.text() || 'The change was not saved. Try again.';
+    }, [el('button', { type: 'button', onclick: () => { editing = null; draw(true); } }, 'Cancel'), e.status !== 'Submitted' && remove(e, wrong)]), wrong));
+  }
+  const [label, kind] = TAGS[e.status] ?? [e.status, 'info'];
+  const edit = el('button', { class: 'link', type: 'button', 'aria-label': `Edit entry ${e.no}`, onclick: () => { editing = e.no; draw(true); } }, 'Edit');
+  if (e.status === 'Submitted' || e.status === 'Duplicate') return el('div', { class: 'line' }, el('span', { class: 'soft' }, e.date), el('span', {}, e.task), el('span', { class: 'tag ' + kind }, label), edit);
+  return el('div', { class: 'entry' }, el('div', { class: 'meta' }, el('span', { class: 'tag ' + kind }, label), el('span', { class: 'soft' }, `${e.date}, entry ${e.no}`)), el('b', {}, e.task),
+    el('p', {}, e.action), el('p', { class: 'soft' }, e.remark),
+    el('div', { class: 'row' }, e.status === 'Pending' && el('button', { class: 'main', type: 'button', onclick: () => answer({ do: 'entry', no: e.no }) }, 'Fill on portal'), edit));
+}
+const WAYS = { words: ['Describe in your own words', 'The agents write the entry'], git: ['Create from git', "From that day's code changes"], new: ['Fill in the form yourself', 'For meetings, support and so on'], task: ['Create a new task', 'On the Task Board only'] };
+function homeView(p) {
+  const old = p.errors ?? {};
+  const say = { words: () => form([{ key: 'text', label: 'What did you work on?', type: 'long', value: p.values?.text, error: old.text, hint: 'For example: worked 6 hours on the approval matrix today, from the office, still in progress. Hinglish works too.' }], 'Prepare entry', v => answer({ do: 'words', ...v })),
+    git: () => form([{ key: 'date', label: 'Which day?', type: 'date', value: p.values?.date ?? state.today, error: old.date, hint: 'The agent writes the entry from the git changes of that day.' }], 'Create entry from git', v => answer({ do: 'git', ...v })),
+    new: () => el('div', {}, el('p', {}, 'First you choose the task on the portal. Then you write Action, Remark and hours with that task in view.'), el('button', { class: 'main', type: 'button', onclick: () => answer({ do: 'new' }) }, 'Next: choose the task')),
+    task: () => el('div', {}, el('p', {}, 'This only creates a new task on the Task Board. No Timesheet is filled.'), el('button', { class: 'main', type: 'button', onclick: () => answer({ do: 'task' }) }, 'Start new task')) };
+  if (p.values?.do && WAYS[p.values.do]) { home = p.values.do; p.values.do = null; }
+  const open = state.entries.filter(e => e.status !== 'Submitted' && e.status !== 'Duplicate'), done = state.entries.filter(e => !open.includes(e)).reverse();
+  const now = state.entries.filter(e => e.date === state.today), sent = now.filter(e => e.status === 'Submitted').length, left = now.filter(e => e.status === 'Pending').length;
+  const day = sent ? ['ok', `Today: ${sent} filled${left ? `, ${left} to fill` : ''}`] : left ? ['wait', `Today: ${left} to fill`] : ['info', 'Today: no entry yet'];
+  return el('div', {}, el('div', { class: 'title' }, el('h1', {}, 'Daily entry'), el('span', { class: 'soft' }, state.today), el('span', { class: 'tag ' + day[0] }, day[1])),
+    el('div', { class: 'cols' },
+      el('section', {}, el('h2', {}, 'New entry'), el('div', { class: 'card' }, el('fieldset', { class: 'field' }, el('legend', {}, 'How do you want to create it?'), el('div', { class: 'picks ways' },
+        ...Object.entries(WAYS).map(([k, [t, more]]) => el('label', {}, el('input', { type: 'radio', name: 'way', value: k, checked: k === home, onchange: () => { home = k; draw(true); document.querySelector(`input[name=way][value=${k}]`).focus(); } }), el('span', {}, t, el('small', {}, more)))))), say[home]())),
+      el('section', {}, el('h2', {}, `To fill (${open.length})`), el('div', { class: 'card' }, ...(open.length ? open.map(entryRow) : [el('div', { class: 'none' }, 'Nothing left to fill.')])),
+        el('p', { class: 'soft' }, el('br'), 'Nothing is saved on the portal before you confirm it.'))),
+    done.length > 0 && el('h2', {}, `Done (${done.length})`), done.length > 0 && el('div', { class: 'card' }, ...(showAll ? done : done.slice(0, 5)).map(entryRow),
+      done.length > 5 && el('button', { class: 'link', type: 'button', onclick: () => { showAll = !showAll; draw(true); } }, showAll ? 'Show fewer' : `Show all ${done.length}`)));
+}
+function promptView(p) {
+  const leave = el('button', { type: 'button', onclick: back }, 'Cancel');
+  const rows = p.rows && el('dl', {}, ...p.rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v || 'empty')]));
+  const head = [el('h1', { tabIndex: -1 }, p.title), p.text && el('p', { class: p.warn ? 'notice wait' : 'soft' }, p.text), rows];
+  if (p.type === 'form') return el('div', { class: 'card' }, ...head, form(p.fields, p.button ?? 'Continue', answer, leave));
+  if (p.type === 'yesno') return el('div', { class: 'card' }, ...head, el('div', { class: 'row' }, el('button', { class: 'main', type: 'button', onclick: () => answer(true) }, p.yes ?? 'Yes'), el('button', { type: 'button', onclick: () => answer(false) }, p.no ?? 'No')));
+  if (p.options.length > 9) return el('div', { class: 'card' }, ...head, form([{ key: 'pick', label: p.label ?? 'Choose from the list', type: 'list', options: p.options.map(o => o.label), value: p.options.find(o => o.value === p.value)?.label }], 'Continue', v => { const o = p.options.find(x => x.label === v.pick); if (o) answer(o.value); }, leave));
+  return el('div', { class: 'card' }, ...head, el('div', { class: 'options' }, ...p.options.map(o => el('button', { type: 'button', class: o.value === p.value ? 'best' : '', onclick: () => answer(o.value) }, o.label,
+    (o.detail || o.value === p.value) && el('small', {}, [o.value === p.value && (p.best ?? 'Suggested'), o.detail].filter(Boolean).join('. '))))), leave);
+}
+function draw(force) {
+  const p = state.prompt, atHome = p?.type === 'home';
+  $('notice').replaceChildren(...(state.notice && (atHome || !p) ? [el('div', { class: 'notice ' + state.notice.kind }, state.notice.text)] : []));
+  for (const [id, label] of [['browser', 'Browser'], ['llm', 'LLM']]) { $(id).replaceChildren(el('span', {}, label), state[id]); $(id).disabled = !atHome; }
+  $('quit').disabled = !p;
+  $('main').className = atHome ? 'home' : '';
+  $('steps').hidden = !state.steps;
+  $('steps').replaceChildren(...(state.steps?.names ?? []).map((n, i) => el('li', { class: i < state.steps.at ? 'done' : i === state.steps.at ? 'now' : '', 'aria-current': i === state.steps.at ? 'step' : null }, el('i', {}, i < state.steps.at ? '\u2713' : i + 1), el('span', {}, n))));
+  $('more').hidden = !state.log.length || (atHome && !state.notice);
+  $('log').replaceChildren(...state.log.slice(-30).map(l => el('li', {}, l.who && el('b', {}, l.who + ': '), l.text)));
+  if (!p) {
+    shownId = null;
+    const g = state.guide, stop = state.canStop && el('button', { type: 'button', onclick: () => post('/stop', {}) }, 'Stop');
+    const said = state.log.filter(l => l.who).slice(-3);
+    $('view').replaceChildren(g ? el('div', { class: 'card' }, el('h1', {}, g.title), el('ol', { class: 'todo' }, ...g.steps.map(t => el('li', {}, t))), el('p', { class: 'soft' }, g.text), el('div', { class: 'row', role: 'status' }, el('span', { class: 'spin' }), 'Waiting for your login', stop))
+      : el('div', { class: 'card' }, el('div', { class: 'row', role: 'status' }, el('span', { class: 'spin' }), el('span', {}, state.busy)), ...said.map(l => el('p', { class: 'soft' }, el('br'), l.who + ': ' + l.text)), stop && el('p', {}), stop));
+    return;
+  }
+  if (p.id === shownId && !force) return; // keep what the user is typing
+  const fresh = p.id !== shownId;
+  shownId = p.id;
+  $('view').replaceChildren(atHome ? homeView(p) : promptView(p));
+  if (fresh) { scrollTo(0, 0); ($('view').querySelector('[aria-invalid=true]') ?? (atHome ? null : $('view').querySelector('h1')))?.focus(); }
+}
+for (const id of ['llm', 'browser']) $(id).onclick = () => answer({ do: id });
+$('quit').onclick = async () => { await post('/answer', state.prompt?.type === 'home' ? { value: { do: 'quit' } } : { back: true }).catch(() => {}); };
+let gone = null;
+const events = new EventSource('/events?k=' + key);
+events.onmessage = e => { state = JSON.parse(e.data); $('quit').textContent = state.prompt && state.prompt.type !== 'home' ? 'Back to start' : 'Close'; draw(); };
+events.onopen = () => { clearTimeout(gone); gone = null; };
+events.addEventListener('bye', () => { events.close(); lost(); setTimeout(() => window.close(), 300); });
+events.onerror = () => { gone ??= setTimeout(() => { events.close(); lost(); }, 10000); }; // the browser tries again by itself
+addEventListener('pagehide', () => navigator.sendBeacon('/bye?k=' + key));
+</script>
+</body>
+</html>
