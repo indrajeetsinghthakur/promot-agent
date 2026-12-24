@@ -1,6 +1,6 @@
 // Runs fill.mjs against a fake portal on this computer. Never touches the real one: node program/test/run.mjs
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -148,6 +148,7 @@ const uiCases = [
   ['window: a list of the portal is gone', 'rebuild-gone', [entry2, ['Which task', 'T'], ['module first', '2'], ['bad:"Activity" was not found', { do: 'quit' }]], [], '2=Pending'],
   ['window: new task without a Task Type', 'ok', [['home', { do: 'task' }], ['module first', '1'], ['New task: Activity', '1'], ['from the sprint: 14-12-2026 to 25-12-2026', { ...taskForm, role: 'Leave empty' }], ['New task: Priority', '3'], ['["Task Type","Not set"]', true], ['ok:NEW TASK', { do: 'quit' }]], [{ ...newTask, type: 'Select Task Type' }], '2=Pending'],
   ['window: the Task Type list of the portal is gone', 'no-type', [['home', { do: 'task' }], ['module first', '1'], ['New task: Activity', '1'], ['Leave empty', taskForm], ['New task: Priority', '3'], ['["Task Type","Not set"]', true], ['ok:NEW TASK', { do: 'quit' }]], [{ ...newTask, type: '' }], '2=Pending'],
+  ['window: project folder for git: not a repository, a wrong path, then a project', 'ok', [['home', { do: 'folder' }], ['work (all projects)', 'O'], ['not in a git repository', 'W'], ['Path of the folder', { path: 'work' }], ['whole path', '2'], ['ok:now reads', { do: 'git', date: '22-12-2026' }], ['ok:New entry 3', { do: 'quit' }]], [], '2=Pending 3=Pending', { folder: 'one' }],
   ['window: closed in the middle', 'ok', [entry2, ['Which task', '2'], ['Work of that', day], ['Save on', CLOSE]], [], '2=Pending'],
   ['window: waiting for the login is stopped', 'no-login', [entry2, ['busy', STOP], ['info:Cancelled', { do: 'quit' }]], [], '2=Pending'],
 ];
@@ -192,6 +193,25 @@ async function useWindow(url, steps) {
   return steps.length ? `${steps.length} steps left` : '';
 }
 let failed = 0;
+/** A repository with two projects, a commit of today in each, and an open change in the second. */
+function makeRepo(dir) {
+  const work = join(dir, 'work'), git = (...a) => execFileSync('git', ['-C', work, ...a], { stdio: 'ignore', windowsHide: true });
+  mkdirSync(join(dir, 'plain'));
+  for (const p of ['one', 'two']) { mkdirSync(join(work, p), { recursive: true }); writeFileSync(join(work, p, 'pom.xml'), '<project/>'); }
+  git('init', '-q'); git('config', 'user.name', 'Test User'); git('config', 'user.email', 'test@example.test'); git('config', 'commit.gpgsign', 'false');
+  for (const p of ['one', 'two']) { writeFileSync(join(work, p, 'work.txt'), `made in ${p}\n`); git('add', p); git('commit', '-q', '-m', `Work on ${p}`); }
+  writeFileSync(join(work, 'two', 'work.txt'), 'open change\n');
+  return work;
+}
+/** git-work.mjs shows only the chosen project, or all of the repository. */
+function gitWorkWrong(work) {
+  const read = folder => execFileSync(process.execPath, [join(here, '..', 'git-work.mjs')], { env: { ...process.env, PROMOT_GIT_FOLDER: folder }, encoding: 'utf8', windowsHide: true });
+  const one = read(join(work, 'one')), two = read(join(work, 'two')), all = read(work);
+  if (!/DAY: 1\n/.test(one) || !/DAY: 0 \(all uncommitted: 0\)/.test(one) || !one.includes('made in one') || /two/.test(one)) return 'git-work one: ' + one;
+  if (!two.includes('open change') || !two.includes('M work.txt') || /made in one|Work on one/.test(two)) return 'git-work two: ' + two;
+  if (!/DAY: 2\n/.test(all) || !all.includes('M two/work.txt')) return 'git-work all: ' + all;
+  return '';
+}
 async function run([name, mode, answers, wantSaved, wantStatus, ai = {}], windowed) {
   const asked = [];
   const saved = [], tasks = mode === 'empty' ? [] : [{ n: 'Older work', s: 80 }, { n: 'Unit Testing on Release', s: 81 }, { n: 'Approval rules', s: 81 }, { n: 'Report of sprint 80', s: 80 }, ...(mode === 'projects' ? [{ n: 'Meter reading', s: 5, p: 'DISCOM' }, { n: 'Old bills', s: 4, p: 'DISCOM' }] : [])].map(t => ({ p: 'MPPMCL', ...t }));
@@ -226,6 +246,8 @@ async function run([name, mode, answers, wantSaved, wantStatus, ai = {}], window
   if (ai.dead) writeFileSync(llmFile, JSON.stringify({ provider: 'other', model: 'gpt-x', url: base + '/dead' }));
   const env = { ...process.env, PROMOT_TEST_LLM: llmFile, PROMOT_TEST_OLLAMA: base };
   delete env.OPENAI_API_KEY;
+  const work = ai.folder && makeRepo(dir);
+  if (work) Object.assign(env, { PROMOT_TEST_FOLDER: work, PROMOT_TEST_BROWSE: join(dir, 'plain') });
   if (windowed) env.PROMOT_TEST_UI = '1'; else answers = answers.map(a => a.replace(/^URL/, base));
   const p = spawn(process.execPath, [join(here, '..', 'fill.mjs')], { env: { ...env, PROMOT_TEST_URL: `http://127.0.0.1:${server.address().port}`, PROMOT_TEST_ENTRIES: file, PROMOT_TEST_AGENT: join(dir, 'agent.mjs') } });
   let out = '';
@@ -245,6 +267,10 @@ async function run([name, mode, answers, wantSaved, wantStatus, ai = {}], window
   const status = readFileSync(file, 'utf8').split('\n').filter(l => /^\| [2-9]/.test(l)).map(l => l.split('|')[1].trim() + '=' + l.split('|')[6].trim()).join(' ');
   let chosen = ''; try { const c = JSON.parse(readFileSync(llmFile, 'utf8')); chosen = `${c.provider} ${c.model}`; } catch { /* Claude */ }
   let browser; try { browser = JSON.parse(readFileSync(join(dir, 'browser.json'), 'utf8')).browser; } catch { /* the first one */ }
+  if (work) {
+    let chosenFolder; try { chosenFolder = JSON.parse(readFileSync(join(dir, 'git-folder.json'), 'utf8')).folder; } catch { /* none */ }
+    wrong ||= gitWorkWrong(work) || (chosenFolder?.endsWith(`work\\${ai.folder}`) ? '' : `folder ${chosenFolder}`);
+  }
   const sort = o => JSON.stringify(Object.entries(o).sort());
   const ok = !wrong && JSON.stringify(saved.map(sort)) === JSON.stringify(wantSaved.map(sort)) && status === wantStatus && JSON.stringify(asked) === JSON.stringify(ai.asked ?? []) && (ai.llm ?? '') === chosen && ai.browser === browser;
   if (!ok) failed++;

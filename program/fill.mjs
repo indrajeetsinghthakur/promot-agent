@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import { request as http } from 'node:http';
 import { request as https } from 'node:https';
 import { createInterface } from 'node:readline';
@@ -756,19 +756,78 @@ async function claudeReady() {
 const fake = testUrl && process.env.PROMOT_TEST_AGENT;
 let team = false; // true once the user has used an agent: then the matcher helps too
 const rowsOf = e => [['Date', e.date], ['Task', e.task], ['Action', e.action], ['Remark', e.remark]];
+// The folder whose git changes become entries: a whole repository or one project inside it.
+const FOLDER_FILE = testUrl ? process.env.PROMOT_TEST_LLM && join(dirname(process.env.PROMOT_TEST_LLM), 'git-folder.json') : join(ROOT, 'git-folder.json');
+let folders = { folder: testUrl ? process.env.PROMOT_TEST_FOLDER ?? '' : 'D:\\MPPMCL-JAVA\\MPPMCLJAVA', used: [] };
+try { const c = JSON.parse(readFileSync(FOLDER_FILE, 'utf8')); if (typeof c.folder === 'string' && Array.isArray(c.used)) folders = c; } catch { /* no choice made yet */ }
+const gitIn = async (folder, ...a) => { const r = await run('git', ['--no-optional-locks', '-C', folder, ...a], { stdio: ['ignore', 'pipe', 'ignore'] }); return r.code ? null : r.out.trim(); };
+/** Why the folder cannot be used, or nothing. */
+async function folderProblem(folder) {
+  if (!folder || !existsSync(folder)) return `This folder was not found: ${folder || 'none chosen'}.`;
+  if ((await run('git', ['--version'], { stdio: 'ignore' })).code) return 'Git was not found on this computer.';
+  if (await gitIn(folder, 'rev-parse', '--show-toplevel') === null) return `This folder is not in a git repository: ${folder}.`;
+  if (await gitIn(folder, 'rev-parse', '--verify', 'HEAD') === null) return `This git repository has no commit yet: ${folder}.`;
+}
+/** The repository of a folder and the projects in it (a folder with a build file). */
+async function projectsOf(folder) {
+  const root = existsSync(folder) && await gitIn(folder, 'rev-parse', '--show-toplevel');
+  if (!root) return [];
+  const files = await gitIn(root, '-c', 'core.quotepath=off', 'ls-files', '--', ...['pom.xml', 'package.json', 'build.gradle', 'pyproject.toml', '*.csproj'].map(n => `:(glob)**/${n}`)) ?? '';
+  const inside = [...new Set(files.split('\n').filter(Boolean).map(f => dirname(f)))].filter(d => d !== '.' && d.split('/').length <= 3);
+  // A folder that only holds other projects adds nothing next to the whole repository.
+  return [root, ...inside.filter(d => !inside.some(x => x.startsWith(d + '/'))).map(d => `${root}/${d}`)].map(normalize);
+}
+/** The folder window of Windows. '' when the user closes it, null when it cannot open. */
+async function browseFolder(start) {
+  if (testUrl) return process.env.PROMOT_TEST_BROWSE ?? '';
+  const script = `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms
+$top = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false; Opacity=0; StartPosition='CenterScreen'}; $top.Show(); $top.Activate()
+$d = New-Object System.Windows.Forms.FolderBrowserDialog -Property @{Description='Choose the project folder for "Create from git"'; ShowNewFolderButton=$false; SelectedPath=$env:PROMOT_START}
+if ($d.ShowDialog($top) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }; $top.Close()`;
+  const r = await run('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { env: { ...process.env, PROMOT_START: start }, stdio: ['ignore', 'pipe', 'ignore'] });
+  return r.code ? null : r.out.trim();
+}
+async function chooseFolder() {
+  let problem = '';
+  for (;;) {
+    const list = [...new Set([...await projectsOf(folders.folder), ...folders.used].map(normalize))].filter(existsSync).slice(0, 12);
+    const now = list.indexOf(normalize(folders.folder || '.')) + 1, root = list[0];
+    if (!ui) tell(`\n${problem}\nGit folder:\n` + list.map((f, i) => `  ${i + 1}. ${f}`).join('\n') + '\n  O. Another folder\n  W. Write the path');
+    const pick = await choose(`Number, O or W${now ? ` (Enter = ${now})` : ''}:`, [...list.map((_, i) => String(i + 1)), 'O', 'W'], now ? String(now) : undefined, { title: 'Which project folder should "Create from git" read?', label: 'Folder', best: 'In use now', problem, plain: true,
+      text: 'The agent writes the entry from the git changes in this folder. The tool only reads it.', labels: [...list.map(f => basename(f) + (f === root && list.length > 1 && list[1].startsWith(root) ? ' (all projects)' : '')), 'Browse for another folder...', 'Type the path'], details: list });
+    problem = '';
+    let folder = list[Number(pick) - 1];
+    if (pick === 'O') {
+      tell('A window for choosing the folder is open. Choose the folder there.');
+      folder = await browseFolder(folders.folder);
+      if (folder === null) { problem = 'The folder window could not be opened. Type the path instead.'; continue; }
+      if (!folder) continue;
+    }
+    if (pick === 'W') folder = ui ? (await askForm('Project folder', [{ key: 'path', label: 'Path of the folder', type: 'text', value: folders.folder, hint: 'For example D:\\Projects\\my-app', check: CHECK.text(500) }], { button: 'Use this folder' })).path : await askText('Path of the folder:', '', 500);
+    folder = normalize(folder.replace(/^"|"$/g, '')).replace(/(?<!:)[\\/]+$/, '');
+    problem = !isAbsolute(folder) ? 'Enter the whole path, starting with the drive (for example D:\\Projects\\my-app).' : await folderProblem(folder) ?? '';
+    if (problem) continue;
+    folders = { folder, used: [folder, ...folders.used.filter(f => f !== folder)].slice(0, 5) };
+    writeFileSync(FOLDER_FILE, JSON.stringify(folders) + '\n');
+    result('ok', `"Create from git" now reads ${folder}`);
+    return;
+  }
+}
 /** That day's git work as text, or null. */
 async function gitWork(date) {
   if (fake || testUrl) return 'test';
-  const git = await run(process.execPath, [join(ROOT, 'program', 'git-work.mjs'), date], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] });
+  const git = await run(process.execPath, [join(ROOT, 'program', 'git-work.mjs'), date], { cwd: ROOT, env: { ...process.env, PROMOT_GIT_FOLDER: folders.folder }, stdio: ['ignore', 'pipe', 'ignore'] });
   return git.code ? null : git.out;
 }
 /** The writer turns that day's git work into Pending rows, the reviewer checks each. Returns the rows to fill. */
 async function entryFromGit(date) {
+  const problem = !testUrl && await folderProblem(folders.folder);
+  if (problem) { result('bad', `${problem} Choose the folder with ${ui ? '"Change folder" under "Create from git"' : 'F'}.`); return []; }
   if (!await llmReady()) return [];
   team = true;
   const work = await gitWork(date);
   if (work === null) { result('bad', `\nGit could not be read. Write the entry yourself with ${way('N')}.`); return []; }
-  tell(`\n[Writer] Reading the git work of ${date}...`);
+  tell(`\n[Writer] Reading the git work of ${date} in ${folders.folder || 'the test'}...`);
   if (llm.provider === 'ollama') tell('  Without a GPU this can take more than 10 minutes (it stops at 20). To go faster, stop it and choose another LLM.');
   const w = await askAgent('promot-entry-writer', { date, gitWork: work, olderRows: readEntries() });
   if (!w) { result('bad', `[Writer] Could not write the entry. Try again, or write it yourself with ${way('N')}.`); return []; }
@@ -1035,6 +1094,7 @@ async function startScreen() {
     try {
       if (a.do === 'llm') await chooseLlm();
       if (a.do === 'browser') await chooseBrowser();
+      if (a.do === 'folder') await chooseFolder();
       if (a.do === 'entry') {
         const hit = readEntries().find(e => e.no === a.no && e.status === 'Pending');
         if (hit && portalDate(hit.date)) return hit;
@@ -1077,7 +1137,7 @@ async function getEntry() {
       pending.forEach(e => tell(`  ${e.no}. ${e.date}  ${e.task}`));
     } else tell('\nThere is no Pending entry in entries.md.');
     tell('  A. Describe in your own words, the agents prepare the entry (or just type it here)\n  G. Let the agent write the entry from git\n  N. Write the entry yourself\n  T. Only create a new task (no Timesheet)');
-    tell(`  L. Choose the LLM (now: ${llmName()})\n  B. Choose the browser (now: ${browserName()})`);
+    tell(`  L. Choose the LLM (now: ${llmName()})\n  B. Choose the browser (now: ${browserName()})\n  F. Choose the git folder (now: ${folders.folder || 'none'})`);
     const a = await ask(pending.length ? 'Entry number, A, G, N, T, L or B:' : 'A, G, N, T, L or B:');
     const hit = pending.find(e => String(e.no) === a);
     if (hit && portalDate(hit.date)) return hit;
@@ -1089,6 +1149,7 @@ async function getEntry() {
     if (/^g$/i.test(a)) await entryFromGit(await askDate());
     if (/^l$/i.test(a)) await chooseLlm();
     if (/^b$/i.test(a)) await chooseBrowser();
+    if (/^f$/i.test(a)) await chooseFolder();
     if (/^t$/i.test(a)) return { onlyTask: true };
     if (/^n$/i.test(a)) break;
   }
@@ -1254,7 +1315,7 @@ async function main() {
 }
 /** The same in the window: every end, also a failed one, leads back to the start screen. */
 async function mainUi() {
-  ui = await startUi({ facts: () => ({ entries: readEntries(), llm: llmName(), browser: browserName(), today: today() }), edit: editEntry, graceMs: testUrl ? 1500 : 300000, onSeen: () => process.send?.({ seen: true }) });
+  ui = await startUi({ facts: () => ({ entries: readEntries(), llm: llmName(), browser: browserName(), gitFolder: folders.folder, today: today() }), edit: editEntry, graceMs: testUrl ? 1500 : 300000, onSeen: () => process.send?.({ seen: true }) });
   process.send?.({ url: ui.url });
   console.log(`${new Date().toISOString()} started`); // the log of start.mjs
   if (testUrl) console.log('UI ' + ui.url);

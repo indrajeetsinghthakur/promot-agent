@@ -62,6 +62,7 @@ button:disabled{opacity:.55;cursor:default}
 .tabs{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;margin-top:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px}
 .tabs button{border-color:transparent;background:none;min-height:38px;padding:6px 16px}
 .tabs button[aria-pressed=true]{background:var(--main);color:var(--main-ink)}
+.path{flex:1 1 220px;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
 .options{display:grid;gap:10px;margin:16px 0}
 .options button{text-align:left;font-weight:500;padding:12px 16px;overflow-wrap:anywhere}
 .options button.best{border:2px solid var(--main);background:var(--tint)}
@@ -175,7 +176,7 @@ const WAYS = { words: ['Describe in your own words', 'The agents write the entry
 function homeView(p) {
   const old = p.errors ?? {};
   const say = { words: () => form([{ key: 'text', label: 'What did you work on?', type: 'long', value: p.values?.text, error: old.text, hint: 'For example: worked 6 hours on the approval matrix today, from the office, still in progress. Hinglish works too.' }], 'Prepare entry', v => answer({ do: 'words', ...v })),
-    git: () => form([{ key: 'date', label: 'Which day?', type: 'date', value: p.values?.date ?? state.today, error: old.date, hint: 'The agent writes the entry from the git changes of that day.' }], 'Create entry from git', v => answer({ do: 'git', ...v })),
+    git: () => el('div', {}, el('div', { class: 'field' }, el('label', {}, 'Project folder'), el('div', { class: 'row' }, el('span', { class: 'path' }, state.gitFolder || 'No folder chosen'), el('button', { type: 'button', onclick: () => answer({ do: 'folder' }) }, 'Change folder'))), form([{ key: 'date', label: 'Which day?', type: 'date', value: p.values?.date ?? state.today, error: old.date, hint: 'The agent writes the entry from the git changes of that day in this folder.' }], 'Create entry from git', v => answer({ do: 'git', ...v }))),
     new: () => el('div', {}, el('p', {}, 'First you choose the task on the portal. Then you write Action, Remark and hours with that task in view.'), el('button', { class: 'main', type: 'button', onclick: () => answer({ do: 'new' }) }, 'Next: choose the task')),
     task: () => el('div', {}, el('p', {}, 'First you choose the module and activity on the portal, then you write the task. This only creates the task on the Task Board. No Timesheet is filled.'), el('button', { class: 'main', type: 'button', onclick: () => answer({ do: 'task' }) }, 'Next: choose the module')) };
   if (p.values?.do && WAYS[p.values.do]) { home = p.values.do; p.values.do = null; }
@@ -199,7 +200,7 @@ function promptView(p) {
   if (p.type === 'yesno') return el('div', { class: 'card' }, ...head, el('div', { class: 'row' }, el('button', { class: 'main', type: 'button', onclick: () => answer(true) }, p.yes ?? 'Yes'), el('button', { type: 'button', onclick: () => answer(false) }, p.no ?? 'No')));
   if (p.tabs) head.push(el('div', { class: 'tabs', role: 'group', 'aria-label': 'Sprint' }, ...p.tabs.map(t => el('button', { type: 'button', 'aria-pressed': String(t.on), onclick: () => { if (!t.on) answer(t.value); } }, t.label))));
   if (p.problem) head.push(el('p', { class: 'error' }, p.problem));
-  if (p.options.length > 9) return el('div', { class: 'card' }, ...head, form([{ key: 'pick', label: p.label ?? 'Choose from the list', type: 'list', options: p.options.map(o => o.label), value: p.options.find(o => o.value === p.value)?.label }], 'Continue', v => { const o = p.options.find(x => x.label === v.pick); if (o) answer(o.value); }, leave));
+  if (p.options.length > 9 && !p.plain) return el('div', { class: 'card' }, ...head, form([{ key: 'pick', label: p.label ?? 'Choose from the list', type: 'list', options: p.options.map(o => o.label), value: p.options.find(o => o.value === p.value)?.label }], 'Continue', v => { const o = p.options.find(x => x.label === v.pick); if (o) answer(o.value); }, leave));
   return el('div', { class: 'card' }, ...head, el('div', { class: 'options' }, ...p.options.map(o => el('button', { type: 'button', class: o.value === p.value ? 'best' : '', onclick: () => answer(o.value) }, o.label,
     (o.detail || o.value === p.value) && el('small', {}, [o.value === p.value && (p.best ?? 'Suggested'), o.detail].filter(Boolean).join('. '))))), leave);
 }

@@ -9,7 +9,7 @@ Fills your daily work entries (Task, Action, Remark) on promot.mp.gov.in. Everyt
 2. Choose or create an entry:
    - **To fill**: click "Fill on portal" next to an entry that is ready. Use "Edit" first if the text is wrong, or to delete it.
    - **Describe in your own words**: English, Hindi or Hinglish, for example "kal ka git wala kaam bharo, 8 ghante office se".
-   - **Create from git**: choose the date. The agent reads that day's work and writes the entry.
+   - **Create from git**: choose the project folder and the date. The agent reads that day's work and writes the entry.
    - **Fill in the form yourself**: for work that is not in git, such as meetings or support. You choose the task first, then
      write Action, Remark and hours with that task and its last entry in view.
    - **Create a new task**: only a new task on the Task Board.
@@ -93,6 +93,7 @@ Click "LLM" at the top of the window. The choice is kept in `llm.json`.
 ## On another computer
 
 - Needs Windows, Node.js 22 or newer, and Edge, Chrome, Brave or Vivaldi. No packages to install.
-- `entries.md`, `llm.json` and `browser.json` stay on your computer and are not in git. The tool creates them.
-- "Create from git" reads the repository named in `REPO` at the top of `program/git-work.mjs`. Change it to yours.
+- `entries.md`, `llm.json`, `browser.json` and `git-folder.json` stay on your computer and are not in git. The tool creates them.
+- "Create from git" reads one folder: "Change folder" lists the projects of the repository, or you browse to another one. A
+  whole repository or one project inside it is possible; with one project, only its changes count. The tool only reads.
 - Tests: `node program/test/run.mjs` (they use a fake portal on this computer).

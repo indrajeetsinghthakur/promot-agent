@@ -11,7 +11,8 @@ itself (window, terminal, README, answers of the agents) is English, as the user
   behind "Describe in your own words" (free words) and "Create from git" (git). `program/fill.mjs` is the coordinator: it gives each agent its input,
   checks the answer (`SCHEMAS`), adds the rows, and asks the user before every save. The agents have no tools. An agent
   without an answer must never block the program. The user wants git entries written as `Pending` without a draft first.
-- `program/git-work.mjs <dd-mm-yyyy>`: prints a day's git work, read only, without secrets.
+- `program/git-work.mjs <dd-mm-yyyy>`: prints a day's git work, read only, without secrets. The folder is the user's choice in
+  the window (`git-folder.json`): a repository or one project inside it.
 - `llm.json`: the LLM the user chose in the window (Claude when missing). The agent files are the prompts for every
   LLM, so keep them free of Claude-only features. API keys come from environment variables only: never write one down.
 - `browser.json`: the browser the user chose in the window (`BROWSERS` in `program/fill.mjs`; Edge when missing). It must have the

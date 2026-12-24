@@ -2,6 +2,7 @@
 entries.md
 llm.json
 browser.json
+git-folder.json
 .env*
 .claude/settings.local.json
 *.log
