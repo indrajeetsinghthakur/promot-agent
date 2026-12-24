@@ -78,7 +78,8 @@ async function choose(question, options, fallback, show) {
   if (ui) {
     for (;;) {
       const labels = show.labels ?? options;
-      const v = await ui.ask({ type: 'choice', ...show, labels: undefined, details: undefined, value: fallback, options: options.map((value, i) => ({ value, label: labels[i], detail: show.details?.[i] })) });
+      const v = await ui.ask({ type: 'choice', ...show, labels: undefined, details: undefined, value: fallback,
+        options: options.map((value, i) => ({ value, label: labels[i], detail: show.details?.[i] })).filter(o => !show.tabs?.some(t => t.value === o.value)) });
       if (options.includes(v)) return v;
     }
   }
@@ -235,10 +236,20 @@ async function checkPortal() {
 }
 async function openTaskList() {
   await page(u => { location.href = u; }, BASE + '/AssignedTaskList');
-  const tasks = await until('Task list', 60, () => {
+  return readTaskList();
+}
+/** The number of a sprint: "80 [Name]", "80 - Name (Sprint 80)" or "Name (Sprint 80)". */
+const sprintNo = t => Number(/^\s*(\d+)\b/.exec(t)?.[1] ?? /Sprint\s*(\d+)/i.exec(t)?.[1] ?? 0);
+/** Reads the list on the page. With a sprint number it waits until every row is of that sprint (and project). */
+async function readTaskList(only = 0, project = '') {
+  const tasks = await until(only ? `Tasks of sprint ${only}` : 'Task list', only ? 40 : 60, (only, project) => {
     if (location.pathname === '/login') return [];
     if (location.pathname !== '/AssignedTaskList') return null;
     const buttons = [...document.querySelectorAll('main button')].filter(b => b.textContent.includes('post_add'));
+    if (!buttons.length && only) {
+      const old = [...document.querySelectorAll('main tbody tr,main mat-row')].filter(r => r.children.length > 5);
+      if (old.length) return old.every(r => new RegExp(`^${only}\\b`).test(r.children[2].innerText.trim())) ? 'closed' : null;
+    }
     if (!buttons.length) { // "0 of 0" also shows while the list loads: believe it after 6 seconds
       if (!/\b0 of 0\b/.test(document.querySelector('main')?.innerText ?? '')) return null;
       window.promotEmptySince ??= Date.now();
@@ -253,18 +264,74 @@ async function openTaskList() {
       return null;
     }
     if (window.promotAllRows && document.querySelector('mat-option')) return null;
-    return buttons.map(b => {
+    const list = buttons.map((b, at) => {
       const row = b.closest('tr,mat-row,[role=row]');
       const head = [...row.closest('table,mat-table').querySelectorAll('th,mat-header-cell')].map(h => h.innerText.trim().toLowerCase());
       const cells = [...row.children].map(c => c.innerText.trim().replace(/\s+/g, ' '));
       const cell = name => cells[head.findIndex(h => h.startsWith(name))] ?? '';
-      return { name: cell('task name'), plan: cell('task plan'), hours: cell('hours'), status: cell('resource status') };
+      return { at, name: cell('task name'), plan: cell('task plan'), hours: cell('hours'), status: cell('resource status'), sprint: cell('sprint no'), sprintDates: cell('sprint start'), project: cell('project') };
     });
-  });
+    return only && !list.every(t => new RegExp(`^${only}\\b`).test(t.sprint) && (!project || t.project === project)) ? null : list; // the old rows stay until the new ones come
+  }, only, project);
   await checkPortal();
+  if (tasks === 'closed') throw new Stop(`The portal shows your tasks of sprint ${only}, but no button to fill them. That sprint seems to be closed.`);
   if (tasks.some(t => !t.name)) throw new Stop('The format of the task list has changed.');
   return tasks;
 }
+/** The tasks of the sprint before the current one, with the portal's own filter above the list. */
+async function openPreviousSprint(mine) {
+  const now = await openTaskList();
+  const project = await page(MARK, 'Project'), sprint = await page(MARK, 'Sprint');
+  if (!sprint) throw new Stop('The Sprint filter was not found above the task list.');
+  if (project) { // the sprints come with the project
+    const names = await optionsOf('main [data-promot="Project"]', 'Project Name');
+    if (!names.includes(mine)) mine = await askProject(names, now[0]?.project);
+    await pickFrom('main [data-promot="Project"]', mine);
+    await sleep(testUrl ? 300 : 1500);
+  }
+  const sprints = await optionsOf('main [data-promot="Sprint"]', 'Sprint');
+  const wanted = previousOf(sprints, currentSprint(ofProject(now, mine)) || Math.max(...sprints.map(sprintNo)));
+  if (!wanted) throw new Stop('The portal shows no sprint before the current one.');
+  await pickFrom('main [data-promot="Sprint"]', wanted);
+  await page(() => {
+    window.promotEmptySince = undefined;
+    const b = [...document.querySelectorAll('main button')].find(x => x.innerText.trim() === 'Search');
+    if (!b) throw new Error('The Search button was not found');
+    b.click();
+  });
+  const list = await readTaskList(sprintNo(wanted), mine);
+  // The page fills in the dates of the chosen sprint; a user without a task there has no other place for them.
+  const shown = await page(() => ['Start', 'End'].map(w => [...document.querySelectorAll('main input')].find(i => new RegExp(`^\\s*Sprint ${w} Date`).test([...(i.labels ?? [])].map(l => l.textContent)[0] ?? i.closest('mat-form-field')?.textContent ?? ''))?.value ?? '').join(' '));
+  return Object.assign(list, { sprint: sprintNo(wanted), project: mine, dates: twoDates(shown) ?? twoDates(list[0]?.sprintDates) });
+}
+/** [start, end] out of a text, as dd-mm-yyyy; null without two dates in the right order. */
+function twoDates(text) {
+  const d = text?.match(/\d\d\/\d\d\/\d{4}/g) ?? [];
+  return d.length === 2 && sortable(d[0]) <= sortable(d[1]) ? d.map(x => x.replaceAll('/', '-')) : null;
+}
+/** The dates of the current sprint: written on the Task Board, else in the task list. */
+async function boardDates(tasks) {
+  const t = await page(() => document.querySelector('main').innerText);
+  return twoDates(['Start', 'End'].map(w => new RegExp(`Sprint ${w} Date\\s*:?\\s*(\\d\\d/\\d\\d/\\d{4})`).exec(t)?.[1]).join(' '))
+    ?? twoDates(tasks.find(x => sprintNo(x.sprint) === currentSprint(tasks))?.sprintDates);
+}
+const ofProject = (tasks, project) => project ? tasks.filter(t => !t.project || t.project === project) : tasks;
+/** One project needs no question. */
+async function askProject(names, usual, show = {}) {
+  if (names.length === 1) return names[0];
+  if (!ui) tell('\nProject:\n' + names.map((n, i) => `  ${i + 1}. ${n}`).join('\n'));
+  const best = names.indexOf(usual) + 1;
+  return names[Number(await choose(`Which project?${best ? ` (Enter = ${usual})` : ''}:`, names.map((_, i) => String(i + 1)), best ? String(best) : undefined,
+    { title: 'Which project?', label: 'Project', labels: names, best: 'Already selected', ...show })) - 1];
+}
+const previousOf = (sprints, current) => sprints.filter(s => sprintNo(s) && sprintNo(s) < current).sort((a, b) => sprintNo(b) - sprintNo(a))[0];
+/** Today's sprint by the dates in the list, else the newest in it. */
+function currentSprint(tasks) {
+  const day = sortable(portalDate(today()));
+  const now = tasks.find(t => { const [a, b] = t.sprintDates.match(/\d\d\/\d\d\/\d{4}/g) ?? []; return a && b && sortable(a) <= day && day <= sortable(b); });
+  return now ? sprintNo(now.sprint) : Math.max(0, ...tasks.map(t => sprintNo(t.sprint)));
+}
+const tasksOf = (sprint, project) => sprint === 'Previous' ? openPreviousSprint(project) : openTaskList();
 async function openTimesheet(index, name) {
   await page((i, n) => {
     const b = [...document.querySelectorAll('main button')].filter(x => x.textContent.includes('post_add'))[i];
@@ -325,11 +392,35 @@ async function pickDay(date) {
   await sleep(400);
 }
 const at = (scope, f) => `${scope} [formcontrolname="${f}"],${scope} [name="${f}"]`;
-async function pickOption(field, value, scope = 'main') {
-  await page(f => {
+const pickOption = (field, value, scope = 'main') => pickFrom(at(scope, field), value);
+/** Marks a filter of the page as data-promot. By name, text or label; else at the place where it was, because the portal builds its lists anew. */
+const MARK = what => {
+  const all = [...document.querySelectorAll('main mat-select')], places = window.promotPlaces ??= {}, place = location.pathname + what;
+  const label = new RegExp(`^\\s*${what}( Name| List)?\\s*\\*?\\s*$`);
+  const s = all.find(x => ['formcontrolname', 'name'].some(n => x.getAttribute(n)?.startsWith('ddl' + what)))
+    ?? all.find(x => new RegExp('^Select ' + what).test(x.innerText.trim()))
+    ?? all.find(x => [x.closest('mat-form-field')?.querySelector('label,mat-label'), ...(x.getAttribute('aria-labelledby') ?? '').split(/\s+/).map(id => document.getElementById(id))].some(l => label.test(l?.textContent ?? '')))
+    ?? all.find(x => new RegExp(`^\\s*${what} List`).test(x.closest('mat-form-field')?.parentElement.textContent ?? ''))
+    ?? (all.length === places[place]?.of ? all[places[place].at] : undefined);
+  document.querySelectorAll(`[data-promot="${what}"]`).forEach(x => x.removeAttribute('data-promot'));
+  if (!s) return false;
+  s.setAttribute('data-promot', what);
+  places[place] = { at: all.indexOf(s), of: all.length };
+  return true;
+};
+/** Opens a dropdown. Looks for it each time and waits for it: the portal takes it away while it loads. */
+async function openDropdown(selector, label) {
+  const what = /data-promot="(\w+)"/.exec(selector)?.[1];
+  await until(`The portal's list "${label}"`, testUrl ? 6 : 20, `(async (f, what) => {
+    if (what && !(${MARK})(what)) return false;
     const s = document.querySelector(f);
+    if (!s) return false;
     (s.querySelector('.mat-mdc-select-trigger,.mat-select-trigger') || s).click();
-  }, at(scope, field));
+    return true;
+  })`, selector, what ?? '');
+}
+async function pickFrom(selector, value, label = value) {
+  await openDropdown(selector, label);
   await until(`Option ${value}`, 10, v => {
     const o = [...document.querySelectorAll('mat-option')].find(x => x.innerText.trim() === v);
     if (o) o.click();
@@ -345,7 +436,9 @@ const typeInto = (field, value, scope = 'main') => page((f, v) => {
   for (const t of ['input', 'change', 'blur']) e.dispatchEvent(new Event(t, { bubbles: true }));
 }, at(scope, field), value);
 
+let saveClicked = false; // since the entry was started
 async function saveForm(want) {
+  saveClicked = true;
   await page(() => {
     const b = [...document.querySelectorAll('main button[type=submit]')].find(x => x.innerText.trim() === 'Save');
     if (!b) throw new Error('The Save button was not found');
@@ -376,16 +469,44 @@ const FORM = '[role=dialog]';
 const TASK_LIMIT = 250;
 // The role decides the Task Type (names as in the portal's list).
 const TASK_TYPES = { Developer: 'Development', Tester: 'Testing', BA: 'Requirement Gathering' };
+const NO_TYPE = 'Leave empty'; // the Task Type is optional
+const typeShown = t => !t || /^select\b/i.test(t) ? 'Not set' : t;
 const formOpen = () => [...document.querySelectorAll('[role=dialog]')].some(d => /New Task/.test(d.innerText)
   && d.querySelector('[formcontrolname="txtTaskName"],[name="txtTaskName"]'));
+/** The project filter of the Task Board: the New Task form has no project of its own. */
+async function boardProject() {
+  if (!await page(MARK, 'Project')) return { now: '', fixed: true };
+  return page(() => { const s = document.querySelector('[data-promot="Project"]'); return { now: s?.innerText.trim().replace(/\s+/g, ' ') ?? '', fixed: s?.getAttribute('aria-disabled') === 'true' }; });
+}
+/** Sets the project of the board and returns it. Asks only when there is more than one. */
+async function pickProject(wanted, usual) {
+  const { now, fixed } = await boardProject();
+  if (fixed) return now;
+  const names = await optionsOf('main [data-promot="Project"]', 'Project');
+  const project = names.includes(wanted) ? wanted : await askProject(names, usual || now, { title: 'New task: Project', text: 'You have more than one project. Choose it first, then the module.' });
+  if (project === now) return now;
+  await pickFrom('main [data-promot="Project"]', project);
+  // Sprint and cards of the new project load by themselves: wait until the board stops changing.
+  let last = '', still = 0;
+  for (let i = 0; i < 40 && still < (testUrl ? 2 : 6); i++) {
+    await sleep(500);
+    const text = await page(() => document.querySelector('main').innerText);
+    still = text === last ? still + 1 : 0;
+    last = text;
+  }
+  if ((await boardProject()).now !== project) throw new Stop(`The project ${project} could not be chosen on the Task Board. The task was not created.`);
+  return project;
+}
 /** Opens Task Board and its New Task form. A "+" that opens something else is closed again; nothing is saved. */
-async function openNewTask() {
+async function openNewTask(wanted, usual) {
   await until('Task Board menu', 30, () => {
     const item = [...document.querySelectorAll('mat-list-item')].find(e => /Task Board$/.test(e.textContent.trim()));
     item?.click();
     return !!item;
   });
   await until('Task Board', 60, () => location.pathname === '/TaskBoard' && [...document.querySelectorAll('main a')].some(a => a.textContent.includes('add_box')));
+  await sleep(testUrl ? 200 : 1500);
+  const project = await pickProject(wanted, usual);
   // The activity cards load a few seconds after the page. Without any card there is only the wait.
   await until('Cards', testUrl ? 2 : 15, () => [...document.querySelectorAll('main a')].filter(a => a.textContent.includes('add_box')).length > 2)
     .catch(e => { if (!/^Cards/.test(e.message)) throw e; });
@@ -394,13 +515,14 @@ async function openNewTask() {
   const count = await page(() => [...document.querySelectorAll('main a')].filter(a => a.textContent.includes('add_box')).length);
   for (const i of [2, 1].filter(n => n < count)) {
     await page(n => { [...document.querySelectorAll('main a')].filter(a => a.textContent.includes('add_box'))[n]?.click(); }, i);
-    for (let t = 0; t < 12; t++) { if (await page(formOpen)) { await sleep(testUrl ? 200 : 2000); return; } await sleep(400); }
+    for (let t = 0; t < 12; t++) { if (await page(formOpen)) { await sleep(testUrl ? 200 : 2000); return project; } await sleep(400); }
     await page(() => { [...document.querySelectorAll('[role=dialog] *')].find(e => !e.children.length && e.textContent.trim() === 'close')?.click(); });
     await sleep(600);
   }
   tell('\nThe New Task form did not open by itself. In the portal window, click the green + on the Task Board to open it (2 minutes).');
   ui?.stoppable(true);
   try { await until('New Task form', 120, formOpen); } finally { ui?.stoppable(false); }
+  return project;
 }
 const readTask = () => page((name, hours, start, end, sel) => {
   const v = f => document.querySelector(f)?.value ?? '';
@@ -409,21 +531,23 @@ const readTask = () => page((name, hours, start, end, sel) => {
     description: (document.querySelector('[role=dialog] [contenteditable=true]')?.innerText ?? '').trim().replace(/\s+/g, ' '), hours: v(hours), start: v(start), end: v(end) };
 }, ...['txtTaskName', 'txtHoursAlligned', 'start', 'end'].map(f => at(FORM, f)),
 ['ddlResource', 'ddlSprint', 'ddlModule', 'ddlActivity', 'ddlTaskType', 'ddlPriority'].map(f => at(FORM, f)));
+/** The options of a dropdown, without "Select ...". */
+async function optionsOf(selector, label) {
+  for (let i = 0; i < 10; i++) {
+    await openDropdown(selector, label);
+    await sleep(700);
+    const list = await page(() => [...document.querySelectorAll('mat-option')].map(o => o.innerText.trim()));
+    await page(() => { [...document.querySelectorAll('.cdk-overlay-transparent-backdrop')].pop()?.click(); });
+    await sleep(400);
+    const real = list.filter(o => o && !/^select\b/i.test(o));
+    if (real.length) return real; // options that depend on the previous choice can come late
+    await sleep(600);
+  }
+  throw new Stop(`No options found for ${label}.`);
+}
 /** Shows the portal's own options of a dropdown and picks the user's choice. */
-async function askOption(field, label, fixed) {
-  const options = await (async () => {
-    for (let i = 0; i < 10; i++) {
-      await page(f => { const s = document.querySelector(f); (s.querySelector('.mat-mdc-select-trigger,.mat-select-trigger') || s).click(); }, at(FORM, field));
-      await sleep(700);
-      const list = await page(() => [...document.querySelectorAll('mat-option')].map(o => o.innerText.trim()));
-      await page(() => { [...document.querySelectorAll('.cdk-overlay-transparent-backdrop')].pop()?.click(); });
-      await sleep(400);
-      const real = list.filter(o => o && !/^select\b/i.test(o));
-      if (real.length) return real; // options that depend on the previous choice can come late
-      await sleep(600);
-    }
-    throw new Stop(`No options found for ${label}.`);
-  })();
+async function askOption(field, label, fixed, { extra, ...show } = {}) {
+  const options = await optionsOf(at(FORM, field), label);
   const now = oneLine(await page(f => document.querySelector(f).innerText, at(FORM, field)));
   const chosen = options.find(o => oneLine(o) === now);
   if (fixed && now === fixed) return now;
@@ -433,8 +557,10 @@ async function askOption(field, label, fixed) {
     return fixed;
   }
   if (!ui) tell(`\n${label}:\n` + options.map((o, i) => `  ${i + 1}. ${o}`).join('\n'));
-  const value = options[Number(await choose(chosen ? `Number (Enter = ${now}):` : 'Number:', options.map((_, i) => String(i + 1)),
-    chosen && String(options.indexOf(chosen) + 1), { title: `New task: ${label}`, label, labels: options, best: 'Already selected' })) - 1];
+  const pick = await choose(chosen ? `Number (Enter = ${now}):` : 'Number:', [...options.map((_, i) => String(i + 1)), ...(extra ? [extra] : [])],
+    chosen && String(options.indexOf(chosen) + 1), { title: `New task: ${label}`, label, labels: options, best: 'Already selected', ...show });
+  if (pick === extra) return extra;
+  const value = options[Number(pick) - 1];
   if (value === chosen) return now;
   await pickOption(field, value, FORM);
   await sleep(500);
@@ -448,25 +574,25 @@ async function askText(question, fallback, limit) {
     tell(v ? `  This has ${v.length} characters. The limit is ${limit}.` : '  This cannot be empty.');
   }
 }
-async function askDay(question) {
+async function askDay(question, usual = '') {
   let d;
-  do d = portalDate(await ask(question)); while (!d);
+  do d = portalDate(await ask(`${question}${usual && ` (Enter = ${usual})`}:`) || usual); while (!d);
   return d;
 }
 /** What the user has to say about a new task. taken(name): a task of that name exists. */
-async function askTask(entry, taken) {
+async function askTask(entry, taken, rows, dates) {
   const said = entry?.hints ?? {};
   const guess = said.role ?? 'Developer'; // always asked: a small LLM takes "BA ke saath meeting" for being a BA
   if (ui) {
-    const day = entry?.date ?? today(), roles = Object.keys(TASK_TYPES);
-    return askForm('New task', [
+    const day = entry?.date ?? today(), roles = [...Object.keys(TASK_TYPES), NO_TYPE];
+    return askForm('What is the new task?', [
       { key: 'name', label: 'Task name (in English)', type: 'text', value: entry?.task, check: CHECK.text(TASK_LIMIT) },
-      { key: 'role', label: 'Your role', type: 'choice', options: roles, value: guess, hint: 'This sets the Task Type: ' + roles.map(r => `${r} = ${TASK_TYPES[r]}`).join(', '), check: CHECK.one(roles) },
+      { key: 'role', label: 'Task Type, by your role (optional)', type: 'choice', options: roles, value: guess, hint: Object.keys(TASK_TYPES).map(r => `${r} = ${TASK_TYPES[r]}`).join(', '), check: CHECK.one(roles) },
       { key: 'description', label: 'Task Description (in English)', type: 'long', value: entry?.action, check: CHECK.text(2000) },
       { key: 'hours', label: 'Hours Alligned (total hours for this task)', type: 'text', value: said.taskHours, check: CHECK.taskHours },
-      { key: 'start', label: 'Plan Start Date', type: 'date', value: said.start ?? day, check: CHECK.day },
-      { key: 'end', label: 'Plan End Date', type: 'date', value: said.end ?? day, hint: 'Both dates must be inside the current sprint.', check: CHECK.day },
-    ], { button: 'Next: Module and Activity', all: v => sortable(v.end) < sortable(v.start) ? { end: 'The End Date cannot be before the Start Date.' } : taken(v.name) ? { name: 'A task with this name already exists. Enter another name.' } : {} });
+      { key: 'start', label: 'Plan Start Date', type: 'date', value: said.start ?? dates?.[0] ?? day, check: CHECK.day },
+      { key: 'end', label: 'Plan End Date', type: 'date', value: said.end ?? dates?.[1] ?? day, hint: dates ? `Filled in from the sprint: ${dates.join(' to ')}. You can change both, but they must stay inside it.` : 'Both dates must be inside the chosen sprint.', check: CHECK.day },
+    ], { rows, button: 'Next: Priority', all: v => sortable(v.end) < sortable(v.start) ? { end: 'The End Date cannot be before the Start Date.' } : taken(v.name) ? { name: 'A task with this name already exists. Enter another name.' } : {} });
   }
   let name;
   for (;;) {
@@ -474,29 +600,61 @@ async function askTask(entry, taken) {
     if (!taken(name)) break;
     tell('  A task with this name already exists. Enter another name.');
   }
-  const role = await choose(`Your role (1=Developer, 2=Tester, 3=BA, Enter = ${guess}):`, Object.keys(TASK_TYPES), guess);
+  const role = await choose(`Your role for the Task Type (1=Developer, 2=Tester, 3=BA, 4=${NO_TYPE}, Enter = ${guess}):`, [...Object.keys(TASK_TYPES), NO_TYPE], guess);
   const description = await askText('Task Description:', entry?.action, 2000);
   let hours = said.taskHours;
   while (!hours || !/^[1-9]\d{0,2}$/.test(hours)) hours = await ask('Hours Alligned (whole hours, 1 to 999):');
   let { start, end } = said;
   while (!start || !end || end.split('/').reverse().join('') < start.split('/').reverse().join('')) {
-    start = await askDay('Plan Start Date (dd-mm-yyyy):');
-    end = await askDay('Plan End Date (dd-mm-yyyy):');
+    start = await askDay('Plan Start Date (dd-mm-yyyy)', dates?.[0]);
+    end = await askDay('Plan End Date (dd-mm-yyyy)', dates?.[1]);
     const n = d => d.split('/').reverse().join('');
     if (n(end) < n(start)) tell('  The End Date cannot be before the Start Date.');
   }
   return { name, role, description, hours, start, end };
 }
 const sortable = d => d.split('/').reverse().join('');
-/** Creates a task after the user's yes. Returns its name, or null when it was not (surely) created. */
-async function createTask(entry, existing) {
+const SPRINTS = ['Current', 'Previous'];
+async function pickPreviousSprint() {
+  const sprints = await optionsOf(at(FORM, 'ddlSprint'), 'Sprint');
+  const before = previousOf(sprints, sprintNo((await readTask()).sprint) || Math.max(...sprints.map(sprintNo)));
+  if (!before) throw new Stop('The portal shows no sprint before the current one. The task was not created.');
+  await pickOption('ddlSprint', before, FORM);
+  await sleep(testUrl ? 200 : 1500);
+  if (sprintNo((await readTask()).sprint) !== sprintNo(before)) throw new Stop('The previous sprint could not be chosen. The task was not created.');
+}
+/** Creates a task after the user's yes. Returns { name, sprint, project }, or null when it was not (surely) created. shown: the sprint of the existing tasks. */
+async function createTask(entry, existing, shown = 'Current', project = '') {
   const said = entry?.hints ?? {};
-  const { name, role, description, hours, start, end } = await askTask(entry, n => existing.some(t => oneLine(t.name).toLowerCase() === n.toLowerCase()));
-  tell('\nOpening the Task Board...');
-  await openNewTask();
-  const module = await askOption('ddlModule', 'Module');
-  const activity = await askOption('ddlActivity', 'Activity');
-  const type = await askOption('ddlTaskType', 'Task Type', TASK_TYPES[role]);
+  const same = (list, n) => list.some(t => oneLine(t.name).toLowerCase() === n.toLowerCase());
+  // Module first: it tells what the task can be. The sprint is chosen on the same screen, because the portal fills its lists by sprint.
+  const usual = existing[0]?.project;
+  let which = shown, module, problem = '';
+  for (;;) {
+    tell('\nOpening the Task Board...');
+    project = await openNewTask(project, usual);
+    if (which === 'Previous') await pickPreviousSprint();
+    const other = which === 'Current' ? 'P' : 'C';
+    module = await askOption('ddlModule', 'Module', undefined, { problem, text: `${project ? `Project: ${project}. ` : ''}Choose the module first. Then the activity, and then you write the task.`, extra: other,
+      tabs: SPRINTS.map(s => ({ value: s[0], label: `${s} sprint`, on: s === which })) });
+    if (module !== other) break;
+    problem = '';
+    const next = which === 'Current' ? 'Previous' : 'Current';
+    try { existing = await tasksOf(next, project); which = next; } catch (e) { // without its tasks a second task of the same name could be made
+      if (!(e instanceof Stop) || next === 'Current' || socket.readyState !== WebSocket.OPEN) throw e;
+      problem = `${e.message} The new task goes into the current sprint.`;
+    }
+  }
+  const activity = await askOption('ddlActivity', 'Activity', undefined, { text: `Module: ${module}` });
+  const dates = which === 'Previous' ? existing.dates : await boardDates(ofProject(existing, project));
+  const { name, role, description, hours, start, end } = await askTask(entry, n => same(ofProject(existing, project), n), [...(project ? [['Project', project]] : []), ['Sprint', (await readTask()).sprint], ['Module', module], ['Activity', activity]], dates);
+  if (role !== NO_TYPE) {
+    try { await askOption('ddlTaskType', 'Task Type', TASK_TYPES[role]); } catch (e) { // optional: go on without it, the last question shows it
+      if (!(e instanceof Stop) || socket.readyState !== WebSocket.OPEN) throw e;
+      tell(`${e.message} Going on without a Task Type.`);
+    }
+  }
+  const { type } = await readTask();
   const priority = await askOption('ddlPriority', 'Priority', said.priority);
   if (!(await readTask()).sprint || /^select/i.test((await readTask()).sprint)) await askOption('ddlSprint', 'Sprint');
   await typeInto('txtTaskName', name, FORM);
@@ -513,28 +671,37 @@ async function createTask(entry, existing) {
   await pickDay(end);
   await sleep(300);
 
-  const want = { name, module, activity, type, priority, description, hours, start, end };
+  const { sprint } = await readTask();
+  const want = { name, sprint, module, activity, type, priority, description, hours, start, end };
   const differs = f => Object.keys(want).filter(k => f[k] !== want[k]);
   let form = await readTask();
+  const moved = async () => { // the board may be loading at this moment: look again before stopping
+    for (let i = 0; i < 6; i++) { if ((await boardProject()).now === project) return false; await sleep(500); }
+    return true;
+  };
+  if (await moved()) throw new Stop('The project on the Task Board has changed. The task was not created.');
   if (differs(form).length) throw new Stop('These fields of the New Task form were not filled correctly: ' + differs(form).join(', ') + '. The task was not created.');
   if (!ui) tell(`\n--- New task (not saved yet) ---
   Task name   : ${form.name}
+  Project     : ${project}
   Resource    : ${form.resource}
   Sprint      : ${form.sprint}
   Module      : ${form.module}
   Activity    : ${form.activity}
-  Task Type   : ${form.type}
+  Task Type   : ${typeShown(form.type)}
   Description : ${form.description}
   Hours       : ${form.hours}
   Priority    : ${form.priority}
   Plan        : ${form.start} to ${form.end}
 Release is empty. If you need it, choose it in the portal window now.`);
   if (!await yesNo('Create this new task on the portal?', { text: 'Nothing is saved yet. Release is empty; if you need it, choose it in the portal window first.', yes: 'Yes, create task', no: 'No',
-    rows: [['Task', form.name], ['Resource', form.resource], ['Sprint', form.sprint], ['Module', form.module], ['Activity', form.activity], ['Task Type', form.type],
+    rows: [['Task', form.name], ...(project ? [['Project', project]] : []), ['Resource', form.resource], ['Sprint', form.sprint], ['Module', form.module], ['Activity', form.activity], ['Task Type', typeShown(form.type)],
       ['Description', form.description], ['Hours', form.hours], ['Priority', form.priority], ['Plan', `${form.start} to ${form.end}`]] })) { result('info', 'The task was not created.'); return null; }
   await checkPortal();
   form = await readTask();
+  if (await moved()) throw new Stop('The project on the Task Board has changed. The task was not created.');
   if (differs(form).length) throw new Stop('The form changed in the meantime: ' + differs(form).join(', ') + '. The task was not created.');
+  saveClicked = true;
   await page(() => { [...document.querySelectorAll('[role=dialog] button')].find(b => /Save & Close/.test(b.innerText)).click(); });
   // One click only. The task list, not the popup, decides whether it was created.
   let message = '', confirmed = false;
@@ -551,10 +718,10 @@ Release is empty. If you need it, choose it in the portal window now.`);
     } else if (now.popup) { message = now.popup; break; } else if (!now.form && i > 4) break;
   }
   let made;
-  try { made = (await openTaskList()).some(t => oneLine(t.name) === name); } catch (e) {
+  try { made = ofProject(await tasksOf(which, project), project).some(t => oneLine(t.name) === name); } catch (e) {
     throw new Stop(`${e.message} The new task may have been created: check the Task Board on the portal before you create it again.`);
   }
-  if (made) { result('ok', `\nNEW TASK CREATED: ${name}`); return name; }
+  if (made) { result('ok', `\nNEW TASK CREATED: ${name}`); return { name, sprint: which, project }; }
   result('bad', `\nThe new task does not appear in the list.${message ? ' Portal: ' + message : ''}\nCheck the Task Board on the portal before you create it again.`);
   return null;
 }
@@ -945,10 +1112,11 @@ async function askOwn(entry, task, plan) {
     { key: 'action', label: 'Action (what you did, in English)', type: 'long', hint: 'For example: Attended the daily meeting and discussed the open points of this task.', check: CHECK.text(2000) },
     { key: 'remark', label: 'Remark (state of the work, in English)', type: 'text', hint: 'For example: In progress, or Code committed.', check: CHECK.text(2000) },
     ...dayFields({}),
-  ], { rows: [['Task', task.name], ['Plan', plan], ...(last ? [['Last entry', `${last.date}: ${last.action}\nRemark: ${last.remark}`]] : [])], button: 'Fill in the form' });
+  ], { rows: [['Task', task.name], ...(task.project ? [['Project', task.project]] : []), ...(task.sprint ? [['Sprint', `${task.sprint}, ${task.sprintDates.replace(/ (?=\d)/, ' to ')}`]] : []), ['Plan', plan], ...(last ? [['Last entry', `${last.date}: ${last.action}\nRemark: ${last.remark}`]] : [])], button: 'Fill in the form' });
   return { date: date.replaceAll('/', '-'), action, remark, hints, isNew: true };
 }
 async function fillOne(entry) {
+  saveClicked = false;
   ui?.steps(entry.onlyTask ? TASK_STEPS : STEPS, entry.onlyTask ? 'New task' : 'Task');
   tell('\nOpening the task list...');
   let tasks = await openTaskList();
@@ -959,20 +1127,43 @@ async function fillOne(entry) {
     const [from, to] = t.plan.match(/\d\d\/\d\d\/\d{4}/g) ?? [], [all, used] = t.hours.match(/\d+(\.\d+)?/g) ?? [];
     return from && to && all && used ? `${from} to ${to}. ${used} of ${all} hours used. ${t.status}` : about(t);
   };
-  if (!ui) tell(tasks.map((t, i) => `  ${i + 1}. ${t.name}\n     ${about(t)}\n`).join('') + '  T. Create a new task');
-  const hint = entry.own ? null : await suggestTask(entry, tasks);
-  const pick = await choose(`Which task is this work for? Number or T${hint ? ` (Enter = ${hint.pick})` : ''}:`, [...tasks.map((_, i) => String(i + 1)), 'T'], hint?.pick, {
-    title: 'Which task is this work for?', text: entry.own ? 'Choose the task first. Then you write what you did on it.' : entry.action, label: 'Task', labels: [...tasks.map(t => t.name), 'Create a new task'], details: tasks.map(plain) });
+  const list = () => { if (!ui) tell(tasks.map((t, i) => `  ${i + 1}. ${t.name}\n     ${about(t)}\n`).join('') + `  T. Create a new task\n  ${sprint === 'Current' ? 'P. Tasks of the previous sprint' : 'C. Tasks of the current sprint'}`); };
+  const several = list => new Set(list.map(t => t.project)).size > 1; // each project has its own sprint numbers
+  const detail = t => (several(tasks) ? `${t.project}. ` : '') + plain(t);
+  let sprint = 'Current', numbers = { Current: several(tasks) ? 0 : currentSprint(tasks) }, problem = '', project = '', pick;
+  list();
+  const best = entry.own ? null : await suggestTask(entry, tasks);
+  for (;;) {
+    const hint = sprint === 'Current' ? best : null, other = sprint === 'Current' ? 'P' : 'C';
+    const intro = entry.own ? 'Choose the task first. Then you write what you did on it.' : entry.action;
+    pick = await choose(`Which task is this work for? Number, T or ${other}${hint ? ` (Enter = ${hint.pick})` : ''}:`, [...tasks.map((_, i) => String(i + 1)), 'T', other], hint?.pick, {
+      title: 'Which task is this work for?', text: tasks.length ? intro : `${intro}\nYou have no task in this sprint.`, problem, label: 'Task', labels: [...tasks.map(t => t.name), 'Create a new task'], details: tasks.map(detail),
+      tabs: SPRINTS.map(s => ({ value: s[0], label: `${s} sprint${numbers[s] ? ` (${numbers[s]})` : ''}`, on: s === sprint })) });
+    if (pick !== other) break;
+    problem = '';
+    sprint = sprint === 'Current' ? 'Previous' : 'Current';
+    tell(`\nOpening the tasks of the ${sprint.toLowerCase()} sprint...`);
+    try { tasks = await tasksOf(sprint, project); project = tasks.project ?? project; } catch (e) { // the filter is an extra: without it the current sprint still works
+      if (!(e instanceof Stop) || sprint === 'Current' || socket.readyState !== WebSocket.OPEN) throw e;
+      problem = `${e.message} These are the tasks of the current sprint.`;
+      if (!ui) tell(problem);
+      sprint = 'Current';
+      tasks = await openTaskList();
+    }
+    numbers[sprint] = tasks.sprint ?? (several(tasks) ? 0 : currentSprint(tasks));
+    list();
+  }
   let index = Number(pick) - 1;
   if (pick === 'T') {
-    const name = await createTask({ ...entry, task: hint?.name || entry.task }, tasks);
-    if (!name) { tell('The Timesheet was not filled.'); return; }
-    tasks = await openTaskList();
-    index = tasks.findIndex(t => oneLine(t.name) === name);
+    const made = await createTask({ ...entry, task: best?.name || entry.task }, tasks, sprint, sprint === 'Previous' ? project : '');
+    if (!made) { tell('The Timesheet was not filled.'); return; }
+    sprint = made.sprint;
+    tasks = await tasksOf(sprint, made.project);
+    index = tasks.findIndex(t => oneLine(t.name) === made.name && ofProject([t], made.project).length);
   }
   const task = tasks[index].name;
   ui?.steps(STEPS, 'Details');
-  if (entry.own) entry = await askOwn(entry, tasks[index], plain(tasks[index]));
+  if (entry.own) entry = await askOwn(sprint === 'Previous' ? { ...entry, date: '' } : entry, tasks[index], plain(tasks[index]));
   date = portalDate(entry.date);
   if (entry.isNew) entry = addEntry({ ...entry, task });
 
@@ -992,7 +1183,7 @@ async function fillOne(entry) {
   status ??= await choose('Task Status (1=WIP, 2=Completed):', states);
 
   tell('\nFilling in the form...');
-  await openTimesheet(index, task);
+  await openTimesheet(tasks[index].at, task);
   const old = await savedOn(date);
   if (old.length) {
     if (!ui) tell(`\nNOTE: this task already has an entry for ${date}:\n` + old.map(o => '  ' + o).join('\n'));
@@ -1084,9 +1275,13 @@ async function mainUi() {
       await fillOne(entry);
     } catch (e) {
       if (e instanceof Quit) { console.log(`${new Date().toISOString()} ended: ${ui.why ?? 'Close'}`); return; }
+      if (e instanceof Stop) console.log(`${new Date().toISOString()} stopped: ${e.message}`);
       if (e instanceof Back) result('info', 'Cancelled. Nothing was saved without your yes.');
       else if (e instanceof Stop) result('bad', e.message);
-      else result('bad', `Unexpected problem: ${e.message}\nCheck the Timesheet List on the portal to be sure whether it was saved.`);
+      else {
+        console.log(`${new Date().toISOString()} problem: ${e.stack}`); // for whoever repairs it: the line in this program
+        result('bad', `Unexpected problem: ${e.message.split('\n')[0]}\n${saveClicked ? 'Check the portal to be sure whether it was saved.' : 'Nothing was saved.'}`);
+      }
     }
   }
 }

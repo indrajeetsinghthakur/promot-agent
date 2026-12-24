@@ -59,9 +59,14 @@ Click "LLM" at the top of the window. The choice is kept in `llm.json`.
 
 ## Good to know
 
-- New task: Task Type follows your role (Developer = Development, Tester = Testing, BA = Requirement Gathering). Module,
+- New task: you choose the project (only if you have more than one), then sprint and module, then the activity, and then write
+  the task. Task Type follows your role (Developer = Development, Tester = Testing, BA = Requirement Gathering) and is optional:
+  choose "Leave empty" to skip it. Project, Module,
   Activity and Priority come from the portal's lists.
-- Plan Start and End Date must be inside the current sprint (Sprint 81: 14 to 25 December 2026). The portal refuses others.
+- Sprint: above the list of tasks you switch between "Current sprint" and "Previous sprint". When you create a new task you
+  switch the sprint on the Module screen. Only the one sprint before the current one is offered.
+- Plan Start and End Date are filled in with the dates of the chosen sprint. You can change them, but they must stay inside the
+  sprint (Sprint 81: 14 to 25 December 2026). The portal refuses others.
 - If the work belongs to an existing task, choose that one instead of creating a new task.
 - If git has no new work, the agent writes nothing.
 - The portal's browser window always starts with an empty profile, so you log in each time you open the tool and no password is kept.
